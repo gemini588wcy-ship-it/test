@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>報聘狀態統計範例</title>
+    <style>
+      :root {
+        --bg: #f3f6fb;
+        --card: #ffffff;
+        --text: #1f2a44;
+        --muted: #667085;
+        --primary: #3366ff;
+        --line: #d9e2f0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        font-family: "Noto Sans TC", "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      .wrap {
+        max-width: 980px;
+        margin: 32px auto;
+        padding: 0 16px 40px;
+      }
+
+      .card {
+        background: var(--card);
+        border-radius: 16px;
+        box-shadow: 0 10px 30px rgba(16, 24, 40, 0.08);
+        padding: 20px;
+      }
+
+      h1 { margin: 0 0 6px; font-size: 1.5rem; }
+      .hint { margin: 0 0 18px; color: var(--muted); font-size: 0.95rem; }
+
+      .controls {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .mode-group {
+        display: inline-flex;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .mode-group button {
+        border: 0;
+        background: #fff;
+        padding: 10px 16px;
+        cursor: pointer;
+        color: var(--muted);
+        font-weight: 600;
+      }
+
+      .mode-group button.active {
+        background: var(--primary);
+        color: #fff;
+      }
+
+      select {
+        min-width: 140px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 0.95rem;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+
+      thead { background: #eef3ff; }
+
+      th, td {
+        padding: 12px 10px;
+        border-bottom: 1px solid var(--line);
+        text-align: right;
+      }
+
+      th:first-child, td:first-child { text-align: left; }
+      tbody tr:last-child td { border-bottom: none; }
+
+      .note {
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: 0.9rem;
+        line-height: 1.5;
+      }
+
+      .ok { color: #0a7f37; font-weight: 600; }
+      .warn { color: #b54708; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <section class="card">
+        <h1>報聘狀態統計（HTML 範例）</h1>
+        <p class="hint">支援「單月 / 累計（往前 3 個月）」切換；A 與 B 都採同一套三個月判斷。</p>
+
+        <div class="controls">
+          <div>
+            <label for="monthSelect">月份：</label>
+            <select id="monthSelect"></select>
+          </div>
+
+          <div class="mode-group" role="group" aria-label="檢視模式">
+            <button type="button" data-mode="single" class="active">單月</button>
+            <button type="button" data-mode="cumulative">累計</button>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>欄位</th>
+              <th>數值</th>
+            </tr>
+          </thead>
+          <tbody id="resultBody"></tbody>
+        </table>
+
+        <p class="note" id="windowText"></p>
+        <p class="note" id="checkText"></p>
+      </section>
+    </main>
+
+    <script>
+      // 範例資料（可替換成實際資料）
+      // month: 民國年月（YYYMM）
+      const rawData = [
+        { month: "11410", participants: 10, A: 6, A1: 2, A2: 4, B: 4, B1: 1, B2: 3 },
+        { month: "11411", participants: 15, A: 8, A1: 3, A2: 5, B: 7, B1: 2, B2: 5 },
+        { month: "11412", participants: 20, A: 12, A1: 4, A2: 8, B: 8, B1: 3, B2: 5 },
+        { month: "11501", participants: 30, A: 17, A1: 7, A2: 10, B: 13, B1: 5, B2: 8 },
+        { month: "11502", participants: 28, A: 16, A1: 9, A2: 7, B: 12, B1: 6, B2: 6 },
+        { month: "11503", participants: 32, A: 20, A1: 11, A2: 9, B: 12, B1: 7, B2: 5 },
+        { month: "11504", participants: 26, A: 15, A1: 8, A2: 7, B: 11, B1: 5, B2: 6 },
+        { month: "11505", participants: 33, A: 19, A1: 10, A2: 9, B: 14, B1: 8, B2: 6 }
+      ];
+
+      const splitKeys = ["A1", "A2", "B1", "B2"];
+      const valueKeys = ["participants", "A", "A1", "A2", "B", "B1", "B2"];
+
+      // 例外規則：11410~11412 併入 11501（針對 A1/A2/B1/B2）
+      const data = normalizeSpecialMonths(rawData);
+
+      const monthSelect = document.getElementById("monthSelect");
+      const resultBody = document.getElementById("resultBody");
+      const windowText = document.getElementById("windowText");
+      const checkText = document.getElementById("checkText");
+      const modeButtons = Array.from(document.querySelectorAll("[data-mode]"));
+
+      let mode = "single";
+
+      const monthMap = new Map(data.map((row) => [row.month, row]));
+      const months = data.map((r) => r.month).sort();
+      monthSelect.innerHTML = months.map((m) => `<option value="${m}">${m}</option>`).join("");
+      monthSelect.value = months[months.length - 1];
+
+      modeButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mode = btn.dataset.mode;
+          modeButtons.forEach((b) => b.classList.toggle("active", b === btn));
+          render();
+        });
+      });
+
+      monthSelect.addEventListener("change", render);
+      render();
+
+      function render() {
+        const selectedMonth = monthSelect.value;
+        const monthRange = mode === "single" ? [selectedMonth] : getThreeMonthWindow(selectedMonth);
+        const result = sumByMonths(monthRange, monthMap);
+
+        resultBody.innerHTML = [
+          ["參加人數", result.participants],
+          ["已報聘 A", result.A],
+          ["A1（三個月內）", result.A1],
+          ["A2（三個月以上）", result.A2],
+          ["未報聘 B", result.B],
+          ["B1（三個月內）", result.B1],
+          ["B2（三個月以上）", result.B2]
+        ]
+          .map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`)
+          .join("");
+
+        windowText.textContent =
+          mode === "single"
+            ? `單月模式：顯示 ${selectedMonth} 當月資料。`
+            : `累計模式：顯示 ${monthRange[0]} ~ ${monthRange[monthRange.length - 1]}（共 ${monthRange.length} 個月）。`;
+
+        const okMain = result.participants === result.A + result.B;
+        const okA = result.A === result.A1 + result.A2;
+        const okB = result.B === result.B1 + result.B2;
+        checkText.innerHTML =
+          `檢核：人數 = A + B <span class="${okMain ? "ok" : "warn"}">${okMain ? "✔" : "✘"}</span>；` +
+          `A = A1 + A2 <span class="${okA ? "ok" : "warn"}">${okA ? "✔" : "✘"}</span>；` +
+          `B = B1 + B2 <span class="${okB ? "ok" : "warn"}">${okB ? "✔" : "✘"}</span>`;
+      }
+
+      function normalizeSpecialMonths(rows) {
+        const cloned = rows.map((r) => ({ ...r }));
+        const row11501 = cloned.find((r) => r.month === "11501");
+        if (!row11501) return cloned;
+
+        const specialMonths = new Set(["11410", "11411", "11412"]);
+        const specialRows = cloned.filter((r) => specialMonths.has(r.month));
+
+        splitKeys.forEach((key) => {
+          row11501[key] += specialRows.reduce((sum, row) => sum + row[key], 0);
+        });
+
+        return cloned.filter((r) => !specialMonths.has(r.month));
+      }
+
+      function sumByMonths(monthRange, map) {
+        const result = Object.fromEntries(valueKeys.map((k) => [k, 0]));
+        monthRange.forEach((month) => {
+          const row = map.get(month);
+          if (!row) return;
+          valueKeys.forEach((k) => {
+            result[k] += row[k];
+          });
+        });
+        return result;
+      }
+
+      function getThreeMonthWindow(targetMonth) {
+        const months = [targetMonth];
+        let current = targetMonth;
+        for (let i = 0; i < 2; i += 1) {
+          current = shiftMonth(current, -1);
+          months.unshift(current);
+        }
+        return months;
+      }
+
+      function shiftMonth(yyyMM, step) {
+        let y = Number(yyyMM.slice(0, -2));
+        let m = Number(yyyMM.slice(-2));
+        m += step;
+
+        while (m <= 0) {
+          m += 12;
+          y -= 1;
+        }
+        while (m > 12) {
+          m -= 12;
+          y += 1;
+        }
+
+        return `${y}${String(m).padStart(2, "0")}`;
+      }
+    </script>
+  </body>
+</html>
